@@ -24,13 +24,17 @@ public class JwtApiAutenticacaoFilter extends GenericFilterBean {
 
         JWTTokenAutenticacaoService jwtService = new JWTTokenAutenticacaoService();
         HttpServletRequest httpRequest = (HttpServletRequest) request;
+        HttpServletResponse httpResponse = (HttpServletResponse) response;
+        String token = jwtService.obterTokenHeaderOuCookie(httpRequest);
 
         try {
             if (SecurityContextHolder.getContext().getAuthentication() == null) {
-                Authentication authentication = jwtService.getAuthentication(httpRequest, (HttpServletResponse) response);
+                Authentication authentication = jwtService.getAuthentication(httpRequest, httpResponse);
 
                 if (authentication != null) {
                     SecurityContextHolder.getContext().setAuthentication(authentication);
+                } else if (tokenEnviadoRecusado(token, httpResponse)) {
+                    return;
                 }
             }
 
@@ -101,5 +105,11 @@ public class JwtApiAutenticacaoFilter extends GenericFilterBean {
         response.setContentType("application/json");
         response.getWriter().write(
                 "{\"message\":\"Selecione uma organizacao antes de acessar este recurso.\",\"status\":403}");
+    }
+
+    private boolean tokenEnviadoRecusado(String token, HttpServletResponse response) {
+        return token != null
+                && !token.isBlank()
+                && response.getStatus() == HttpServletResponse.SC_UNAUTHORIZED;
     }
 }

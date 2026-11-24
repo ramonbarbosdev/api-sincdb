@@ -1,12 +1,14 @@
 package com.api_sincdb.security;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.security.SignatureException;
 import java.util.List;
 import java.util.Date;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseCookie;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -339,35 +341,29 @@ public class JWTTokenAutenticacaoService {
                 }
 
             } catch (ExpiredJwtException e) {
-                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                response.setContentType("application/json");
-                try {
-                    response.getWriter().write("{\"error\": \"Token expirado.\"}");
-                } catch (IOException ex) {
-                    ex.printStackTrace();
-                }
+                escreverRespostaNaoAutorizado(response, "{\"error\":\"Token expirado.\"}");
             } catch (MalformedJwtException e) {
-                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                response.setContentType("application/json");
-                try {
-                    response.getWriter().write("{\"error\": \"Token malformado.\"}");
-                } catch (IOException ex) {
-                    ex.printStackTrace();
-                }
+                escreverRespostaNaoAutorizado(response, "{\"error\":\"Token malformado.\"}");
             } catch (Exception e) {
-                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                response.setContentType("application/json");
-                try {
-                    response.getWriter().write("{\"error\": \"Erro na autenticação: " + e.getMessage() + "\"}");
-                } catch (IOException ex) {
-                    ex.printStackTrace();
-                }
+                escreverRespostaNaoAutorizado(response,
+                        "{\"error\":\"Erro na autenticacao.\"}");
             }
 
         }
 
         liberacaoCors(response);
         return null;
+    }
+
+    private void escreverRespostaNaoAutorizado(HttpServletResponse response, String corpo) {
+        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE + ";charset=UTF-8");
+        try {
+            response.getWriter().write(corpo);
+        } catch (IOException ex) {
+            ex.printStackTrace();
+        }
     }
 
     private boolean validarAcessoTenant(Usuario usuario, String idEmpresa, String idTenant) {
