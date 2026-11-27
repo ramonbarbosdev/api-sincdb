@@ -24,6 +24,7 @@ import com.api_sincdb.domain.usuario.repository.UsuarioRepository;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.MalformedJwtException;
 import io.jsonwebtoken.SignatureAlgorithm;
@@ -141,127 +142,75 @@ public class JWTTokenAutenticacaoService {
             }
             return auth.getName();
 
-        } else {
-            SecretKeySpec secretKey = createSecretKey();
-            String jwt = token.replace(TOKEN_PREFIX, "").trim();
-
-            String user = Jwts.parserBuilder()
-                    .setSigningKey(secretKey)
-                    .build()
-                    .parseClaimsJws(jwt)
-                    .getBody()
-                    .getSubject();
-
-            return user;
         }
 
+        Claims claims = obterClaims(token);
+        if (claims == null) {
+            throw new IllegalStateException("Token invalido ou expirado.");
+        }
+        return claims.getSubject();
+    }
+
+    public boolean tokenComClaimsValidos(String token) {
+        return obterClaims(token) != null;
+    }
+
+    private Claims obterClaims(String token) {
+        if (token == null || token.isBlank()) {
+            return null;
+        }
+        String jwt = token;
+        if (jwt.startsWith(TOKEN_PREFIX)) {
+            jwt = jwt.replace(TOKEN_PREFIX, "").trim();
+        }
+        try {
+            return Jwts.parserBuilder()
+                    .setSigningKey(createSecretKey())
+                    .build()
+                    .parseClaimsJws(jwt)
+                    .getBody();
+        } catch (JwtException e) {
+            return null;
+        }
     }
 
     public String extractTenantId(String token) {
-        SecretKeySpec secretKey = createSecretKey();
-
-        if (token.startsWith(TOKEN_PREFIX)) {
-            token = token.replace(TOKEN_PREFIX, "").trim();
-        }
-
-        return Jwts.parserBuilder()
-                .setSigningKey(secretKey)
-                .build()
-                .parseClaimsJws(token)
-                .getBody()
-                .get("id_tenant", String.class);
+        Claims claims = obterClaims(token);
+        return claims == null ? null : claims.get("id_tenant", String.class);
     }
 
     public String extractEmpresaId(String token) {
-        SecretKeySpec secretKey = createSecretKey();
-
-        if (token.startsWith(TOKEN_PREFIX)) {
-            token = token.replace(TOKEN_PREFIX, "").trim();
-        }
-
-        return Jwts.parserBuilder()
-                .setSigningKey(secretKey)
-                .build()
-                .parseClaimsJws(token)
-                .getBody()
-                .get("id_empresa", String.class);
+        Claims claims = obterClaims(token);
+        return claims == null ? null : claims.get("id_empresa", String.class);
     }
 
     public String extractTipoGlobal(String token) {
-        SecretKeySpec secretKey = createSecretKey();
-
-        if (token.startsWith(TOKEN_PREFIX)) {
-            token = token.replace(TOKEN_PREFIX, "").trim();
-        }
-
-        return Jwts.parserBuilder()
-                .setSigningKey(secretKey)
-                .build()
-                .parseClaimsJws(token)
-                .getBody()
-                .get("tipoGlobal", String.class);
+        Claims claims = obterClaims(token);
+        return claims == null ? null : claims.get("tipoGlobal", String.class);
     }
 
     public String extractRole(String token) {
-        SecretKeySpec secretKey = createSecretKey();
-
-        if (token.startsWith(TOKEN_PREFIX)) {
-            token = token.replace(TOKEN_PREFIX, "").trim();
-        }
-
-        return Jwts.parserBuilder()
-                .setSigningKey(secretKey)
-                .build()
-                .parseClaimsJws(token)
-                .getBody()
-                .get("role", String.class);
+        Claims claims = obterClaims(token);
+        return claims == null ? null : claims.get("role", String.class);
     }
 
+    @SuppressWarnings("unchecked")
     public List<String> extractPermissoes(String token) {
-        SecretKeySpec secretKey = createSecretKey();
-
-        if (token.startsWith(TOKEN_PREFIX)) {
-            token = token.replace(TOKEN_PREFIX, "").trim();
+        Claims claims = obterClaims(token);
+        if (claims == null) {
+            return null;
         }
-
-        return Jwts.parserBuilder()
-                .setSigningKey(secretKey)
-                .build()
-                .parseClaimsJws(token)
-                .getBody()
-                .get("permissoes", List.class);
+        return claims.get("permissoes", List.class);
     }
 
     public String extractSubject(String token) {
-        SecretKeySpec secretKey = createSecretKey();
-
-        if (token.startsWith(TOKEN_PREFIX)) {
-            token = token.replace(TOKEN_PREFIX, "").trim();
-        }
-
-        return Jwts.parserBuilder()
-                .setSigningKey(secretKey)
-                .build()
-                .parseClaimsJws(token)
-                .getBody()
-                .getSubject();
+        Claims claims = obterClaims(token);
+        return claims == null ? null : claims.getSubject();
     }
 
     public String extractLogin(String token) {
-        SecretKeySpec secretKey = createSecretKey();
-
-        if (token.startsWith(TOKEN_PREFIX)) {
-            token = token.replace(TOKEN_PREFIX, "").trim();
-        }
-
-        String response = Jwts.parserBuilder()
-                .setSigningKey(secretKey)
-                .build()
-                .parseClaimsJws(token)
-                .getBody()
-                .get("id_usuario", String.class);
-
-        return response;
+        Claims claims = obterClaims(token);
+        return claims == null ? null : claims.get("id_usuario", String.class);
     }
 
        private String obterTokenCookie(HttpServletRequest request) {
@@ -355,7 +304,7 @@ public class JWTTokenAutenticacaoService {
         return null;
     }
 
-    private void escreverRespostaNaoAutorizado(HttpServletResponse response, String corpo) {
+    public void escreverRespostaNaoAutorizado(HttpServletResponse response, String corpo) {
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE + ";charset=UTF-8");

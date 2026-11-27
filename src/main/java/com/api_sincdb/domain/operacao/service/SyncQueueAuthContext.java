@@ -25,6 +25,10 @@ public class SyncQueueAuthContext {
             throw new IllegalStateException("Token de autenticação não informado para processar a fila.");
         }
 
+        if (!jwtTokenAutenticacaoService.tokenComClaimsValidos(token)) {
+            throw new IllegalStateException("Token invalido ou expirado.");
+        }
+
         String idTenant = jwtTokenAutenticacaoService.extractTenantId(token);
         String idEmpresa = jwtTokenAutenticacaoService.extractEmpresaId(token);
         String idUsuario = jwtTokenAutenticacaoService.extractLogin(token);

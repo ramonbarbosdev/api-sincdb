@@ -8,6 +8,7 @@ import java.util.regex.Pattern;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.orm.jpa.JpaSystemException;
 import org.springframework.transaction.TransactionSystemException;
@@ -25,9 +26,53 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import jakarta.persistence.EntityNotFoundException;
+import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.MalformedJwtException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private ResponseEntity<ErrorResponse> respostaJson(ErrorResponse error, HttpStatus status) {
+        return ResponseEntity.status(status)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(error);
+    }
+
+    private Throwable causaRaiz(Throwable ex) {
+        Throwable atual = ex;
+        while (atual.getCause() != null && atual.getCause() != atual) {
+            atual = atual.getCause();
+        }
+        return atual;
+    }
+
+    @ExceptionHandler(ExpiredJwtException.class)
+    public ResponseEntity<ErrorResponse> handleExpiredJwt(ExpiredJwtException ex) {
+        ErrorResponse error = new ErrorResponse(
+                "Token expirado. Faca login novamente.",
+                HttpStatus.UNAUTHORIZED.value(),
+                LocalDateTime.now());
+        return respostaJson(error, HttpStatus.UNAUTHORIZED);
+    }
+
+    @ExceptionHandler(MalformedJwtException.class)
+    public ResponseEntity<ErrorResponse> handleMalformedJwt(MalformedJwtException ex) {
+        ErrorResponse error = new ErrorResponse(
+                "Token malformado.",
+                HttpStatus.UNAUTHORIZED.value(),
+                LocalDateTime.now());
+        return respostaJson(error, HttpStatus.UNAUTHORIZED);
+    }
+
+    @ExceptionHandler(JwtException.class)
+    public ResponseEntity<ErrorResponse> handleJwt(JwtException ex) {
+        ErrorResponse error = new ErrorResponse(
+                "Token invalido.",
+                HttpStatus.UNAUTHORIZED.value(),
+                LocalDateTime.now());
+        return respostaJson(error, HttpStatus.UNAUTHORIZED);
+    }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<?> handleDataIntegrityViolation(DataIntegrityViolationException ex) {
@@ -135,11 +180,17 @@ public class GlobalExceptionHandler {
     // Handler genérico opcional
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleGeneric(Exception ex) {
-        Throwable causa = ex;
-        while (causa.getCause() != null && causa.getCause() != causa) {
-            causa = causa.getCause();
+        Throwable raiz = causaRaiz(ex);
+        if (raiz instanceof ExpiredJwtException) {
+            return handleExpiredJwt((ExpiredJwtException) raiz);
         }
-        String mensagem = causa.getMessage();
+        if (raiz instanceof MalformedJwtException) {
+            return handleMalformedJwt((MalformedJwtException) raiz);
+        }
+        if (raiz instanceof JwtException) {
+            return handleJwt((JwtException) raiz);
+        }
+        String mensagem = raiz.getMessage();
         if (mensagem != null) {
             String texto = mensagem.toLowerCase();
             if (texto.contains("does not exist") && (texto.contains("database") || texto.contains("role"))) {
@@ -148,13 +199,13 @@ public class GlobalExceptionHandler {
                         amigavel,
                         HttpStatus.NOT_FOUND.value(),
                         LocalDateTime.now());
-                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(error);
+                return respostaJson(error, HttpStatus.NOT_FOUND);
             }
         }
         ErrorResponse error = new ErrorResponse(
                 ex.getMessage(),
                 HttpStatus.INTERNAL_SERVER_ERROR.value(),
                 LocalDateTime.now());
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(error);
+        return respostaJson(error, HttpStatus.INTERNAL_SERVER_ERROR);
     }
 }

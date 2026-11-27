@@ -1,7 +1,9 @@
 package com.api_sincdb.security;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
+import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.GenericFilterBean;
@@ -33,7 +35,7 @@ public class JwtApiAutenticacaoFilter extends GenericFilterBean {
 
                 if (authentication != null) {
                     SecurityContextHolder.getContext().setAuthentication(authentication);
-                } else if (tokenEnviadoRecusado(token, httpResponse)) {
+                } else if (encerrarComTokenInvalido(token, httpResponse, jwtService)) {
                     return;
                 }
             }
@@ -102,14 +104,29 @@ public class JwtApiAutenticacaoFilter extends GenericFilterBean {
 
     private void escreverErroSelecaoOrganizacaoObrigatoria(HttpServletResponse response) throws IOException {
         response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-        response.setContentType("application/json");
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE + ";charset=UTF-8");
         response.getWriter().write(
                 "{\"message\":\"Selecione uma organizacao antes de acessar este recurso.\",\"status\":403}");
     }
 
-    private boolean tokenEnviadoRecusado(String token, HttpServletResponse response) {
-        return token != null
-                && !token.isBlank()
-                && response.getStatus() == HttpServletResponse.SC_UNAUTHORIZED;
+    private boolean encerrarComTokenInvalido(
+            String token,
+            HttpServletResponse response,
+            JWTTokenAutenticacaoService jwtService) throws IOException {
+        if (token == null || token.isBlank()) {
+            return false;
+        }
+        if (response.getStatus() == HttpServletResponse.SC_UNAUTHORIZED) {
+            return true;
+        }
+        if (SecurityContextHolder.getContext().getAuthentication() != null) {
+            return false;
+        }
+        if (!jwtService.tokenComClaimsValidos(token)) {
+            jwtService.escreverRespostaNaoAutorizado(response, "{\"error\":\"Token invalido ou expirado.\"}");
+            return true;
+        }
+        return false;
     }
 }
