@@ -28,21 +28,26 @@ public class JwtApiAutenticacaoFilter extends GenericFilterBean {
         HttpServletRequest httpRequest = (HttpServletRequest) request;
         HttpServletResponse httpResponse = (HttpServletResponse) response;
         String token = jwtService.obterTokenHeaderOuCookie(httpRequest);
+        boolean rotaPublica = rotaAcessivelSemAutenticacao(httpRequest);
 
         try {
             if (SecurityContextHolder.getContext().getAuthentication() == null) {
-                Authentication authentication = jwtService.getAuthentication(httpRequest, httpResponse);
+                boolean tentarAutenticar = !rotaPublica || jwtService.tokenComClaimsValidos(token);
 
-                if (authentication != null) {
-                    SecurityContextHolder.getContext().setAuthentication(authentication);
-                } else if (encerrarComTokenInvalido(token, httpResponse, jwtService)) {
-                    return;
+                if (tentarAutenticar) {
+                    Authentication authentication = jwtService.getAuthentication(httpRequest, httpResponse);
+
+                    if (authentication != null) {
+                        SecurityContextHolder.getContext().setAuthentication(authentication);
+                    } else if (!rotaPublica && encerrarComTokenInvalido(token, httpResponse, jwtService)) {
+                        return;
+                    }
                 }
             }
 
             preencherTenantRuntime(jwtService, httpRequest);
 
-            if (tokenTemporarioEmRotaProtegida(httpRequest)) {
+            if (!rotaPublica && tokenTemporarioEmRotaProtegida(httpRequest)) {
                 escreverErroSelecaoOrganizacaoObrigatoria((HttpServletResponse) response);
                 return;
             }
@@ -100,6 +105,28 @@ public class JwtApiAutenticacaoFilter extends GenericFilterBean {
         }
 
         return "POST".equalsIgnoreCase(method) && "/auth/selecionar-organizacao".equals(path);
+    }
+
+    private boolean rotaAcessivelSemAutenticacao(HttpServletRequest request) {
+        String path = request.getServletPath();
+        String method = request.getMethod();
+
+        if ("OPTIONS".equalsIgnoreCase(method)) {
+            return true;
+        }
+
+        if ("GET".equalsIgnoreCase(method) && ("/status/".equals(path) || "/status".equals(path))) {
+            return true;
+        }
+
+        if ("POST".equalsIgnoreCase(method) && ("/auth/login".equals(path)
+                || "/auth/register".equals(path)
+                || "/auth/logout".equals(path)
+                || "/auth/selecionar-organizacao".equals(path))) {
+            return true;
+        }
+
+        return path != null && path.startsWith("/sincdb-socket");
     }
 
     private void escreverErroSelecaoOrganizacaoObrigatoria(HttpServletResponse response) throws IOException {
