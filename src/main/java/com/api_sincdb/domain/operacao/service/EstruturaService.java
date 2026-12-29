@@ -195,7 +195,7 @@ public class EstruturaService {
                 return response;
             }
 
-            if (querys.isEmpty()) {
+            if (!SyncCacheKeys.temScriptsPendentes(querys)) {
                 response.put("sucesso", true);
                 response.put("tabelas_afetadas", detalhes);
                 response.put("errors", Collections.emptyList());

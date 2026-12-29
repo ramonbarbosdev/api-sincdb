@@ -1,8 +1,32 @@
 package com.api_sincdb.util;
 
+import java.util.List;
+import java.util.Map;
+
 public final class SyncCacheKeys {
 
     private SyncCacheKeys() {
+    }
+
+    public static boolean temScriptsPendentes(Map<String, List<String>> cache) {
+        if (cache == null || cache.isEmpty()) {
+            return false;
+        }
+        for (List<String> scripts : cache.values()) {
+            if (scripts == null) {
+                continue;
+            }
+            for (String script : scripts) {
+                if (script == null) {
+                    continue;
+                }
+                String trimmed = script.trim();
+                if (!trimmed.isEmpty() && !trimmed.startsWith("--")) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     public static String estrutura(String database, String esquema, String scope) {

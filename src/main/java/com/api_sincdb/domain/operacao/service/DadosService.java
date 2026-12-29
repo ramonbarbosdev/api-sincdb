@@ -23,33 +23,22 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.tuple.Pair;
-import org.jooq.DSLContext;
-import org.jooq.Field;
-import org.jooq.Record;
-import org.jooq.Record1;
-import org.jooq.Result;
-import org.jooq.SQLDialect;
-import org.jooq.SelectJoinStep;
-import org.jooq.impl.DSL;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.util.DigestUtils;
 
 import com.api_sincdb.config.ConexaoBanco;
 import com.api_sincdb.domain.info.service.SincronizacaoSchemaService;
-import com.api_sincdb.domain.operacao.model.EstruturaTabela;
 import com.api_sincdb.domain.operacao.model.TabelaDetalhe;
 import com.api_sincdb.domain.operacao.model.TerminalLog;
 import com.api_sincdb.enums.TipoConexao;
 import com.api_sincdb.enums.TipoOperacao;
 import com.api_sincdb.helper.EstruturaDadosUtils;
 import com.api_sincdb.helper.JwtHelper;
+import com.api_sincdb.util.ChavePrimariaSync;
 import com.api_sincdb.util.SyncCacheKeys;
 import com.api_sincdb.util.ThreadUtils;
 import com.api_sincdb.util.UtilsSync;
 import com.api_sincdb.websocket.LogPublisher;
-
-import jakarta.persistence.criteria.CriteriaBuilder;
 
 @Service
 public class DadosService {
@@ -180,7 +169,7 @@ public class DadosService {
                 return response;
             }
 
-            if (querys.isEmpty()) {
+            if (!SyncCacheKeys.temScriptsPendentes(querys)) {
                 response.put("sucesso", true);
                 response.put("tabelas_afetadas", detalhes);
                 response.put("errors", Collections.emptyList());
@@ -211,6 +200,15 @@ public class DadosService {
             response.put("errors", listaErro);
 
             ativarConstraints(conexaoLocal);
+
+            if (!possuiErros) {
+                try {
+                    atualizarViewsMaterializadas(conexaoLocal, esquema);
+                } catch (SQLException e) {
+                    logPublisher.enviarLog(TerminalLog.warn(
+                            "Falha ao atualizar views materializadas: " + e.getMessage()));
+                }
+            }
 
             if (possuiErros) {
                 sincronizacaoSchemaService.finalizarErro(database,
@@ -277,67 +275,75 @@ public class DadosService {
 
             Map<String, Object> parametros = definirParametrosVerificacao(conexaoCloud, conexaoLocal, itemTabela);
 
-            if (parametros != null) {
-                TabelaDetalhe infoDetalhe = new TabelaDetalhe();
+            if (Boolean.TRUE.equals(parametros.get("skip"))) {
+                logPublisher.enviarLog(
+                        TerminalLog.skip(String.valueOf(parametros.getOrDefault("motivo", "Tabela ignorada"))));
+                continue;
+            }
 
-                if ((Boolean) parametros.get("novo")) {
+            TabelaDetalhe infoDetalhe = new TabelaDetalhe();
+
+            if (Boolean.TRUE.equals(parametros.get("novo"))) {
+
+                logPublisher.enviarLog(
+                        TerminalLog.info("Gerando carga inicial"));
+
+                List<String> query = criarInsertsDadosService.cargaInicialCompleta(conexaoCloud, conexaoLocal,
+                        itemTabela);
+
+                if (!query.isEmpty()) {
+                    infoDetalhe.setTabela(itemTabela);
+                    infoDetalhe.setAcao("Inserção");
+                    infoDetalhe.setLinhaInseridas(query.size());
+                    detalhes.add(infoDetalhe);
+                    criacaoDados.addAll(query);
 
                     logPublisher.enviarLog(
-                            TerminalLog.info("Gerando carga inicial"));
-
-                    List<String> query = criarInsertsDadosService.cargaInicialCompleta(conexaoCloud, conexaoLocal,
-                            itemTabela);
-
-                    if (query.size() > 0) {
-                        infoDetalhe.setTabela(itemTabela);
-                        infoDetalhe.setAcao("Inserção");
-                        infoDetalhe.setLinhaInseridas(query.size());
-                        detalhes.add(infoDetalhe);
-                        criacaoDados.addAll(query);
-
-                        logPublisher.enviarLog(
-                                TerminalLog.ok(query.size() + " registros inseridos"));
-                    }
-
-                } else if ((Boolean) parametros.get("existente")) {
-
-                    String pkColumn = (String) parametros.get("pkColumn");
-
-                    List<String> query = atualizarDadosService.verificarConsistenciaRegistros(conexaoLocal,
-                            conexaoCloud, itemTabela,
-                            pkColumn);
-
-                    if (query.size() > 0) {
-                        infoDetalhe.setTabela(itemTabela);
-                        infoDetalhe.setAcao("Atualização");
-                        infoDetalhe.setLinhaAtualizadas(query.size());
-                        infoDetalhe.setQuerys(String.join(";\n", query));
-                        detalhes.add(infoDetalhe);
-                        atualizacaoDados.addAll(query);
-
-                        logPublisher.enviarLog(
-                                TerminalLog.ok(query.size() + " registros atualizados"));
-                    }
-
+                            TerminalLog.ok(query.size() + " registros inseridos"));
                 } else {
                     logPublisher.enviarLog(
-                            TerminalLog.skip("Nenhum registro necessário"));
-
+                            TerminalLog.skip("Origem sem linhas para inserir"));
                 }
 
-                String querySeq = atualizarSequencias(conexaoLocal, itemTabela);
-                if (querySeq != null) {
+            } else if (Boolean.TRUE.equals(parametros.get("existente"))) {
+
+                @SuppressWarnings("unchecked")
+                List<String> pkColumns = (List<String>) parametros.get("pkColumns");
+
+                List<String> query = atualizarDadosService.verificarConsistenciaRegistros(conexaoLocal,
+                        conexaoCloud, itemTabela,
+                        pkColumns);
+
+                if (!query.isEmpty()) {
                     infoDetalhe.setTabela(itemTabela);
-                    infoDetalhe.setAcao("Atualização Sequência");
-                    infoDetalhe.setLinhaInseridas(1);
-                    infoDetalhe.setQuerys(querySeq);
+                    infoDetalhe.setAcao("Atualização");
+                    infoDetalhe.setLinhaAtualizadas(query.size());
+                    infoDetalhe.setQuerys(String.join(";\n", query));
                     detalhes.add(infoDetalhe);
-                    criacaoAtualizacaoSeq.add(querySeq);
+                    atualizacaoDados.addAll(query);
 
                     logPublisher.enviarLog(
-                            TerminalLog.ok("Sequência atualizada"));
-
+                            TerminalLog.ok(query.size() + " registros atualizados"));
+                } else {
+                    logPublisher.enviarLog(
+                            TerminalLog.skip("Dados já consistentes"));
                 }
+
+            }
+
+            String querySeq = atualizarSequencias(conexaoLocal, itemTabela);
+            if (querySeq != null && !querySeq.isBlank()) {
+                TabelaDetalhe detalheSeq = new TabelaDetalhe();
+                detalheSeq.setTabela(itemTabela);
+                detalheSeq.setAcao("Atualização Sequência");
+                detalheSeq.setLinhaInseridas(1);
+                detalheSeq.setQuerys(querySeq);
+                detalhes.add(detalheSeq);
+                criacaoAtualizacaoSeq.add(querySeq);
+
+                logPublisher.enviarLog(
+                        TerminalLog.ok("Sequência atualizada"));
+
             }
 
         }
@@ -364,8 +370,8 @@ public class DadosService {
         String pkColumn = obterNomeColunaPK(connection, nomeTabela);
         String seq = consultarSequenciasPorTabela(connection, nomeTabela);
 
-        if (seq == null)
-            return "";
+        if (pkColumn == null || seq == null || seq.isBlank())
+            return null;
 
         String query = String.format(
                 "SELECT setval('%s', " +
@@ -458,25 +464,26 @@ public class DadosService {
     }
 
     public String obterNomeColunaPK(Connection conexao, String tabela) throws SQLException {
-        String schema = utilsSync.extrairSchema(tabela);
-        String nomeTabela = utilsSync.extrairTabela(tabela);
+        List<String> colunas = obterNomesColunasPK(conexao, tabela);
+        return colunas.isEmpty() ? null : colunas.get(0);
+    }
 
-        try (ResultSet rs = conexao.getMetaData().getPrimaryKeys(null, schema, nomeTabela)) {
-            if (rs.next()) {
-                return rs.getString("COLUMN_NAME");
-            }
-
-            return null;
-        }
+    public List<String> obterNomesColunasPK(Connection conexao, String tabela) throws SQLException {
+        return ChavePrimariaSync.listarColunas(
+                conexao,
+                utilsSync.extrairSchema(tabela),
+                utilsSync.extrairTabela(tabela));
     }
 
     public int obterQuantidadeRegistro(Connection conexao, String tabela) throws SQLException {
-        DSLContext create = DSL.using(conexao, SQLDialect.POSTGRES);
-
-        int count = create.fetchCount(DSL.table(tabela));
-
-        return count;
-
+        String sql = "SELECT COUNT(*) FROM " + tabela;
+        try (PreparedStatement stmt = conexao.prepareStatement(sql);
+                ResultSet rs = stmt.executeQuery()) {
+            if (rs.next()) {
+                return rs.getInt(1);
+            }
+            return 0;
+        }
     }
 
     public Map<String, Set<String>> obterDependenciasTabelas(Connection conexao) throws SQLException {
@@ -692,32 +699,61 @@ public class DadosService {
             throw new SQLException("Tabela não especificada.");
         }
 
-        String pkColumn = obterNomeColunaPK(conexaoCloud, tabela);
-
-        if (pkColumn == null)
-            return null;
-
-        long maxCloudId = obterMaxId(conexaoCloud, tabela, pkColumn);
-        long maxLocalId = obterMaxId(conexaoLocal, tabela, pkColumn);
-
+        List<String> pkColumns = obterNomesColunasPK(conexaoCloud, tabela);
+        int countCloud = obterQuantidadeRegistro(conexaoCloud, tabela);
         int countLocal = obterQuantidadeRegistro(conexaoLocal, tabela);
 
-        if (maxCloudId == 0)
-            return null;
-
-        if (maxLocalId == 0 && countLocal == 0) {
-            parametros.put("novo", true);
-            parametros.put("existente", false);
-
-        } else {
-            parametros.put("novo", false);
-            parametros.put("existente", true);
-
-            parametros.put("pkColumn", pkColumn);
-
+        if (countCloud == 0) {
+            parametros.put("skip", true);
+            parametros.put("motivo", "Sem registros na origem");
+            return parametros;
         }
 
+        if (pkColumns.isEmpty() && countLocal > 0) {
+            parametros.put("skip", true);
+            parametros.put("motivo", "Sem chave primária; carga incremental não é possível");
+            return parametros;
+        }
+
+        if (countLocal == 0) {
+            parametros.put("novo", true);
+            parametros.put("existente", false);
+            parametros.put("pkColumns", pkColumns);
+            return parametros;
+        }
+
+        parametros.put("novo", false);
+        parametros.put("existente", true);
+        parametros.put("pkColumns", pkColumns);
         return parametros;
+    }
+
+    private void atualizarViewsMaterializadas(Connection conexao, String esquema) throws SQLException {
+        if (esquema == null || esquema.isBlank()) {
+            return;
+        }
+
+        String sql = "SELECT matviewname FROM pg_matviews WHERE schemaname = ?";
+        List<String> views = new ArrayList<>();
+        try (PreparedStatement ps = conexao.prepareStatement(sql)) {
+            ps.setString(1, esquema);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    views.add(rs.getString(1));
+                }
+            }
+        }
+
+        for (String view : views) {
+            try (java.sql.Statement stmt = conexao.createStatement()) {
+                stmt.execute("REFRESH MATERIALIZED VIEW " + esquema + "." + view);
+                logPublisher.enviarLog(
+                        TerminalLog.ok("View materializada atualizada: " + esquema + "." + view));
+            } catch (SQLException e) {
+                logPublisher.enviarLog(TerminalLog.warn(
+                        "Falha ao atualizar view materializada " + esquema + "." + view + ": " + e.getMessage()));
+            }
+        }
     }
 
 }

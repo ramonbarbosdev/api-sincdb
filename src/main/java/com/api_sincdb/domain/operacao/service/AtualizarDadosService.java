@@ -5,22 +5,18 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
-import org.jooq.DSLContext;
-import org.jooq.SQLDialect;
-import org.jooq.impl.DSL;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import com.api_sincdb.util.ChavePrimariaSync;
+import com.api_sincdb.util.ChavePrimariaSync.AssinaturaRegistro;
 import com.api_sincdb.util.MetadadosColunaPostgres;
 import com.api_sincdb.util.UtilsSync;
-
-import static org.jooq.impl.DSL.field;
-import static org.jooq.impl.DSL.table;
 
 @Service
 public class AtualizarDadosService {
@@ -31,83 +27,61 @@ public class AtualizarDadosService {
     @Autowired
     private UtilsSync utilsSync;
 
-    public List<String> verificarConsistenciaRegistros(Connection conexaoLocal, Connection conexaoCloud, String tabela,
-            String pkColumn) throws SQLException {
+    public List<String> verificarConsistenciaRegistros(
+            Connection conexaoLocal,
+            Connection conexaoCloud,
+            String tabela,
+            List<String> pkColumns) throws SQLException {
 
-        DSLContext local = DSL.using(conexaoLocal, SQLDialect.POSTGRES);
-        DSLContext cloud = DSL.using(conexaoCloud, SQLDialect.POSTGRES);
+        if (pkColumns == null || pkColumns.isEmpty()) {
+            return List.of();
+        }
 
-        // carrega apenas os IDs
-        Set<Long> localIds = new HashSet<>(local
-                .select(field(pkColumn))
-                .from(table(tabela))
-                .fetch()
-                .map(rec -> ((Number) rec.get(0)).longValue()));
+        Map<String, AssinaturaRegistro> localIds = ChavePrimariaSync.carregarChavesEAssinatura(
+                conexaoLocal, tabela, pkColumns);
+        Map<String, AssinaturaRegistro> cloudIds = ChavePrimariaSync.carregarChavesEAssinatura(
+                conexaoCloud, tabela, pkColumns);
 
-        Set<Long> cloudIds = new HashSet<>(cloud
-                .select(field(pkColumn))
-                .from(table(tabela))
-                .fetch()
-                .map(rec -> ((Number) rec.get(0)).longValue()));
+        Set<String> desconhecidos = new LinkedHashSet<>(localIds.keySet());
+        desconhecidos.removeAll(cloudIds.keySet());
 
-        // falta no cloud → DELETE
-        Set<Long> desconhecidos = new HashSet<>(localIds);
-        desconhecidos.removeAll(cloudIds);
+        Set<String> extras = new LinkedHashSet<>(cloudIds.keySet());
+        extras.removeAll(localIds.keySet());
 
-        // falta no local → INSERT
-        Set<Long> extras = new HashSet<>(cloudIds);
-        extras.removeAll(localIds);
+        Set<String> divergentes = ChavePrimariaSync.chavesDivergentes(localIds, cloudIds);
 
         List<String> sql = new ArrayList<>();
-
-        sql.addAll(registroDesconhecidoEmLote(conexaoLocal, tabela, desconhecidos, pkColumn));
-        sql.addAll(registroExtraEmLote(conexaoCloud, tabela, extras, pkColumn));
-
+        sql.addAll(registroDesconhecidoEmLote(tabela, valoresDe(localIds, desconhecidos), pkColumns));
+        sql.addAll(registroDivergenteEmLote(conexaoCloud, tabela, valoresDe(cloudIds, divergentes), pkColumns));
+        sql.addAll(registroExtraEmLote(conexaoCloud, tabela, valoresDe(cloudIds, extras), pkColumns));
         return sql;
     }
 
     public List<String> registroDesconhecidoEmLote(
-            Connection conexaoLocal,
             String tabela,
-            Set<Long> idsDesconhecidos,
-            String pkColumn) throws SQLException {
+            List<List<Object>> idsDesconhecidos,
+            List<String> pkColumns) {
 
-        if (idsDesconhecidos.isEmpty())
+        if (idsDesconhecidos.isEmpty()) {
             return List.of();
-
-        String inClause = idsDesconhecidos.stream()
-                .map(String::valueOf)
-                .collect(Collectors.joining(", "));
-
-        String sql = "SELECT * FROM " + tabela + " WHERE " + pkColumn + " IN (" + inClause + ")";
-
-        List<String> deletes = new ArrayList<>();
-
-        try (Statement stmt = conexaoLocal.createStatement();
-                ResultSet rs = stmt.executeQuery(sql)) {
-
-            while (rs.next()) {
-                deletes.add("DELETE FROM " + tabela + " WHERE " + pkColumn + " = " + rs.getLong(pkColumn));
-            }
         }
 
+        List<String> deletes = new ArrayList<>();
+        for (List<List<Object>> lote : ChavePrimariaSync.particionar(idsDesconhecidos)) {
+            deletes.add("DELETE FROM " + tabela + " WHERE " + ChavePrimariaSync.clausulaIn(pkColumns, lote));
+        }
         return deletes;
     }
 
     public List<String> registroExtraEmLote(
             Connection conexaoCloud,
             String tabela,
-            Set<Long> idsExtras,
-            String pkColumn) throws SQLException {
+            List<List<Object>> idsExtras,
+            List<String> pkColumns) throws SQLException {
 
-        if (idsExtras.isEmpty())
+        if (idsExtras.isEmpty()) {
             return List.of();
-
-        String inClause = idsExtras.stream()
-                .map(String::valueOf)
-                .collect(Collectors.joining(", "));
-
-        String sql = "SELECT * FROM " + tabela + " WHERE " + pkColumn + " IN (" + inClause + ")";
+        }
 
         List<String> inserts = new ArrayList<>();
         String schema = utilsSync.extrairSchema(tabela);
@@ -115,15 +89,61 @@ public class AtualizarDadosService {
         Set<String> colunasGeradas = MetadadosColunaPostgres.carregarNomesColunasGeradas(
                 conexaoCloud, schema, nomeTabela);
 
-        try (Statement stmt = conexaoCloud.createStatement();
-                ResultSet rs = stmt.executeQuery(sql)) {
-
-            while (rs.next()) {
-                inserts.add(insertSqlBuilderService.construirInsertSQL(tabela, rs, colunasGeradas));
+        for (List<List<Object>> lote : ChavePrimariaSync.particionar(idsExtras)) {
+            String sql = "SELECT * FROM " + tabela + " WHERE " + ChavePrimariaSync.clausulaIn(pkColumns, lote);
+            try (Statement stmt = conexaoCloud.createStatement();
+                    ResultSet rs = stmt.executeQuery(sql)) {
+                while (rs.next()) {
+                    inserts.add(insertSqlBuilderService.construirInsertSQL(tabela, rs, colunasGeradas));
+                }
             }
         }
 
         return inserts;
+    }
+
+    public List<String> registroDivergenteEmLote(
+            Connection conexaoCloud,
+            String tabela,
+            List<List<Object>> idsDivergentes,
+            List<String> pkColumns) throws SQLException {
+
+        if (idsDivergentes.isEmpty()) {
+            return List.of();
+        }
+
+        List<String> updates = new ArrayList<>();
+        String schema = utilsSync.extrairSchema(tabela);
+        String nomeTabela = utilsSync.extrairTabela(tabela);
+        Set<String> colunasGeradas = MetadadosColunaPostgres.carregarNomesColunasGeradas(
+                conexaoCloud, schema, nomeTabela);
+
+        for (List<List<Object>> lote : ChavePrimariaSync.particionar(idsDivergentes)) {
+            String sql = "SELECT * FROM " + tabela + " WHERE " + ChavePrimariaSync.clausulaIn(pkColumns, lote);
+            try (Statement stmt = conexaoCloud.createStatement();
+                    ResultSet rs = stmt.executeQuery(sql)) {
+                while (rs.next()) {
+                    String update = insertSqlBuilderService.construirUpdateSQL(
+                            tabela, rs, colunasGeradas, pkColumns);
+                    if (update != null && !update.isBlank()) {
+                        updates.add(update);
+                    }
+                }
+            }
+        }
+
+        return updates;
+    }
+
+    private static List<List<Object>> valoresDe(Map<String, AssinaturaRegistro> origem, Set<String> chaves) {
+        List<List<Object>> valores = new ArrayList<>(chaves.size());
+        for (String chave : chaves) {
+            AssinaturaRegistro registro = origem.get(chave);
+            if (registro != null) {
+                valores.add(registro.pk());
+            }
+        }
+        return valores;
     }
 
 }

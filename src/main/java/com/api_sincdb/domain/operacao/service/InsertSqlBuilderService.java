@@ -64,6 +64,84 @@ public class InsertSqlBuilderService {
         return sql.toString();
     }
 
+    public String construirUpdateSQL(
+            String tabela,
+            ResultSet rs,
+            Set<String> colunasExcluir,
+            List<String> pkColumns) throws SQLException {
+        if (pkColumns == null || pkColumns.isEmpty()) {
+            throw new SQLException("UPDATE exige chave primária em " + tabela);
+        }
+
+        ResultSetMetaData meta = rs.getMetaData();
+        Set<String> pkLower = new HashSet<>();
+        for (String coluna : pkColumns) {
+            if (coluna != null && !coluna.isBlank()) {
+                pkLower.add(coluna.trim().toLowerCase(Locale.ROOT));
+            }
+        }
+
+        Set<String> excluir = new HashSet<>();
+        if (colunasExcluir != null) {
+            excluir.addAll(colunasExcluir);
+        }
+        excluir.addAll(pkLower);
+
+        List<Integer> indicesSet = indicesColunasInclusas(meta, excluir);
+        if (indicesSet.isEmpty()) {
+            return null;
+        }
+
+        StringBuilder sql = new StringBuilder("UPDATE ")
+                .append(tabela)
+                .append(" SET ");
+
+        for (int pos = 0; pos < indicesSet.size(); pos++) {
+            int index = indicesSet.get(pos);
+            if (pos > 0) {
+                sql.append(", ");
+            }
+            sql.append(meta.getColumnName(index))
+                    .append(" = ")
+                    .append(convertValue(rs.getObject(index), meta.getColumnTypeName(index)));
+        }
+
+        sql.append(" WHERE ");
+        boolean primeiro = true;
+        for (String colunaPk : pkColumns) {
+            if (!primeiro) {
+                sql.append(" AND ");
+            }
+            primeiro = false;
+            Object valorPk = rs.getObject(colunaPk);
+            if (valorPk == null) {
+                sql.append(colunaPk).append(" IS NULL");
+            } else {
+                String tipo = tipoColuna(meta, colunaPk);
+                sql.append(colunaPk)
+                        .append(" = ")
+                        .append(convertValue(valorPk, tipo));
+            }
+        }
+        sql.append(";");
+        return sql.toString();
+    }
+
+    private static String tipoColuna(ResultSetMetaData meta, String nomeColuna) throws SQLException {
+        if (nomeColuna == null) {
+            return null;
+        }
+        String alvo = nomeColuna.trim().toLowerCase(Locale.ROOT);
+        int colCount = meta.getColumnCount();
+        for (int i = 1; i <= colCount; i++) {
+            String nome = meta.getColumnName(i);
+            if (nome != null && alvo.equals(nome.trim().toLowerCase(Locale.ROOT))) {
+                return meta.getColumnTypeName(i);
+            }
+        }
+        return null;
+    }
+
     static List<Integer> indicesColunasInclusas(ResultSetMetaData meta, Set<String> colunasExcluir)
             throws SQLException {
         Set<String> excluir = colunasExcluir == null ? Set.of() : colunasExcluir;
@@ -142,6 +220,10 @@ public class InsertSqlBuilderService {
 
         if (value instanceof BigDecimal bd) {
             return bd.toPlainString();
+        }
+
+        if (value instanceof Number) {
+            return value.toString();
         }
 
         if (value instanceof Boolean b) {

@@ -122,7 +122,7 @@ public class SyncQueueRunnerService {
             throw new RuntimeException(extractErrorMessage(verifyResult, "Falha na verificação de dados"));
         }
 
-        if (!dadosTemPendencias(verifyResult)) {
+        if (!dadosTemPendencias(scope.base, scope.esquema, tabelaParam)) {
             return;
         }
 
@@ -141,15 +141,15 @@ public class SyncQueueRunnerService {
         HashMap<String, List<String>> cache = cacheService.buscarCache(
                 SyncCacheKeys.estrutura(base, esquema, tabelaParam),
                 HashMap.class);
-        return cache != null && !cache.isEmpty();
+        return SyncCacheKeys.temScriptsPendentes(cache);
     }
 
-    private boolean dadosTemPendencias(Map<String, Object> verifyResult) {
-        Object afetadas = verifyResult.get("tabelas_afetadas");
-        if (afetadas instanceof List<?> list) {
-            return !list.isEmpty();
-        }
-        return false;
+    private boolean dadosTemPendencias(String base, String esquema, String tabelaParam) {
+        @SuppressWarnings("unchecked")
+        HashMap<String, List<String>> cache = cacheService.buscarCache(
+                SyncCacheKeys.dados(base, esquema, tabelaParam),
+                HashMap.class);
+        return SyncCacheKeys.temScriptsPendentes(cache);
     }
 
     private void validateSyncResult(Map<String, Object> syncResult, String fallbackMessage) {
