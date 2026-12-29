@@ -218,14 +218,21 @@ public class EstruturaService {
                 }
             }
 
-            response.put("sucesso", true);
+            boolean possuiErros = !listaErro.isEmpty();
+            response.put("sucesso", !possuiErros);
             response.put("tabelas_afetadas", detalhes);
             response.put("errors", listaErro);
 
-            sincronizacaoSchemaService.finalizarSucesso(database,
-                    esquema, usuario,
-                    "Sincronização concluída. Total de tabelas processadas: " + detalhes.size(),
-                    TipoOperacao.ESTRUTURA);
+            if (possuiErros) {
+                sincronizacaoSchemaService.finalizarErro(database,
+                        esquema, usuario,
+                        "Sincronização com erros: " + listaErro.get(0), TipoOperacao.ESTRUTURA);
+            } else {
+                sincronizacaoSchemaService.finalizarSucesso(database,
+                        esquema, usuario,
+                        "Sincronização concluída. Total de tabelas processadas: " + detalhes.size(),
+                        TipoOperacao.ESTRUTURA);
+            }
 
         } catch (Exception e) {
 

@@ -30,6 +30,15 @@ public class CriarInsertsDadosService {
 
     public List<String> cargaInicialCompleta(Connection conexaoCloud, Connection conexaoLocal, String tabela)
             throws SQLException {
+        return cargaInicialCompleta(conexaoCloud, conexaoLocal, tabela, List.of());
+    }
+
+    public List<String> cargaInicialCompleta(
+            Connection conexaoCloud,
+            Connection conexaoLocal,
+            String tabela,
+            List<String> pkColumns)
+            throws SQLException {
 
         List<String> sqlCache = new ArrayList<>();
         String schema = utilsSync.extrairSchema(tabela);
@@ -46,7 +55,10 @@ public class CriarInsertsDadosService {
             cloudStmt.setFetchSize(BATCH_SIZE);
 
             while (true) {
-                String query = String.format("SELECT * FROM %s ORDER BY 1 LIMIT %d OFFSET %d", tabela, PAGE_SIZE,
+                String ordem = (pkColumns != null && !pkColumns.isEmpty())
+                        ? String.join(", ", pkColumns)
+                        : "1";
+                String query = String.format("SELECT * FROM %s ORDER BY %s LIMIT %d OFFSET %d", tabela, ordem, PAGE_SIZE,
                         offset);
 
                 try (ResultSet rs = cloudStmt.executeQuery(query)) {

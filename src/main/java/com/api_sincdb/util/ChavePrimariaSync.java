@@ -66,10 +66,21 @@ public final class ChavePrimariaSync {
             return chaves;
         }
 
-        String sql = "SELECT " + String.join(", ", colunas)
-                + ", md5(CAST(t AS text)) AS __sincdb_hash FROM " + tabela + " t";
+        List<String> colunasHash = listarColunasAssinatura(conexao, tabela);
+        if (colunasHash.isEmpty()) {
+            colunasHash = new ArrayList<>(colunas);
+        }
+
+        StringBuilder sql = new StringBuilder("SELECT ");
+        sql.append(String.join(", ", prefixar(colunas, "t.")));
+        sql.append(", md5(ROW(")
+                .append(String.join(", ", prefixar(colunasHash, "t.")))
+                .append(")::text) AS __sincdb_hash FROM ")
+                .append(tabela)
+                .append(" t");
+
         try (Statement stmt = conexao.createStatement();
-                ResultSet rs = stmt.executeQuery(sql)) {
+                ResultSet rs = stmt.executeQuery(sql.toString())) {
             while (rs.next()) {
                 List<Object> valores = new ArrayList<>(colunas.size());
                 for (String coluna : colunas) {
@@ -80,6 +91,55 @@ public final class ChavePrimariaSync {
             }
         }
         return chaves;
+    }
+
+    static List<String> listarColunasAssinatura(Connection conexao, String tabela) throws SQLException {
+        String schema = extrairSchema(tabela);
+        String nomeTabela = extrairTabela(tabela);
+        List<String> colunas = new ArrayList<>();
+        String sql = """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = ?
+                  AND table_name = ?
+                  AND is_generated <> 'ALWAYS'
+                ORDER BY column_name
+                """;
+        try (java.sql.PreparedStatement ps = conexao.prepareStatement(sql)) {
+            ps.setString(1, schema);
+            ps.setString(2, nomeTabela);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String nome = rs.getString("column_name");
+                    if (nome != null && !nome.isBlank()) {
+                        colunas.add(nome);
+                    }
+                }
+            }
+        }
+        return colunas;
+    }
+
+    private static List<String> prefixar(List<String> colunas, String prefixo) {
+        List<String> resultado = new ArrayList<>(colunas.size());
+        for (String coluna : colunas) {
+            resultado.add(prefixo + coluna);
+        }
+        return resultado;
+    }
+
+    private static String extrairSchema(String tabela) {
+        if (tabela != null && tabela.contains(".")) {
+            return tabela.substring(0, tabela.indexOf('.'));
+        }
+        return "public";
+    }
+
+    private static String extrairTabela(String tabela) {
+        if (tabela != null && tabela.contains(".")) {
+            return tabela.substring(tabela.lastIndexOf('.') + 1);
+        }
+        return tabela;
     }
 
     public static Set<String> chavesDivergentes(

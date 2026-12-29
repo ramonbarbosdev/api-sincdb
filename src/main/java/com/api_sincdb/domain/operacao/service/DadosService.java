@@ -155,71 +155,78 @@ public class DadosService {
 
             conexaoLocal.setAutoCommit(false);
 
-            desativarConstraints(conexaoLocal);
+            boolean constraintsDesativadas = false;
+            try {
+                desativarConstraints(conexaoLocal);
+                constraintsDesativadas = true;
 
-            @SuppressWarnings("unchecked")
-            HashMap<String, List<String>> querys = cacheService.buscarCache(
-                    SyncCacheKeys.dados(database, esquema, tabela), HashMap.class);
+                @SuppressWarnings("unchecked")
+                HashMap<String, List<String>> querys = cacheService.buscarCache(
+                        SyncCacheKeys.dados(database, esquema, tabela), HashMap.class);
 
-            if (querys == null) {
-                response.put("sucesso", false);
-                response.put("errors", "Nenhuma verificação foi feita previamente.");
-                logPublisher.enviarLog("Nenhuma verificação foi feita previamente.");
+                if (querys == null) {
+                    response.put("sucesso", false);
+                    response.put("errors", "Nenhuma verificação foi feita previamente.");
+                    logPublisher.enviarLog("Nenhuma verificação foi feita previamente.");
 
-                return response;
-            }
+                    return response;
+                }
 
-            if (!SyncCacheKeys.temScriptsPendentes(querys)) {
-                response.put("sucesso", true);
+                if (!SyncCacheKeys.temScriptsPendentes(querys)) {
+                    response.put("sucesso", true);
+                    response.put("tabelas_afetadas", detalhes);
+                    response.put("errors", Collections.emptyList());
+                    sincronizacaoSchemaService.finalizarSucesso(database,
+                            esquema, usuario,
+                            "Nada a sincronizar para este escopo.",
+                            TipoOperacao.DADOS);
+                    return response;
+                }
+
+                operacaoBancoService.executarQueriesEmLotes(conexaoLocal, querys, detalhes);
+
+                List<String> listaErro = new ArrayList<>();
+                for (Map<String, String> erro : detalhes) {
+                    String mensagem = com.api_sincdb.util.SyncErrorFormatter.mensagemDeDetalhe(erro);
+                    if (mensagem != null && !mensagem.isBlank()) {
+                        listaErro.add(mensagem);
+                    }
+                }
+
+                boolean possuiErros = !listaErro.isEmpty();
+                response.put("sucesso", !possuiErros);
                 response.put("tabelas_afetadas", detalhes);
-                response.put("errors", Collections.emptyList());
-                ativarConstraints(conexaoLocal);
-                sincronizacaoSchemaService.finalizarSucesso(database,
-                        esquema, usuario,
-                        "Nada a sincronizar para este escopo.",
-                        TipoOperacao.DADOS);
-                return response;
-            }
+                response.put("errors", listaErro);
 
-            operacaoBancoService.executarQueriesEmLotes(conexaoLocal, querys, detalhes);
-
-            // To:do - construir uma tela a consultar a integridade dos dados
-            // validarIntegridadeDados(conexaoLocal, response);
-
-            List<String> listaErro = new ArrayList<>();
-            for (Map<String, String> erro : detalhes) {
-                String mensagem = com.api_sincdb.util.SyncErrorFormatter.mensagemDeDetalhe(erro);
-                if (mensagem != null && !mensagem.isBlank()) {
-                    listaErro.add(mensagem);
+                if (!possuiErros) {
+                    try {
+                        atualizarViewsMaterializadas(conexaoLocal, esquema);
+                    } catch (SQLException e) {
+                        logPublisher.enviarLog(TerminalLog.warn(
+                                "Falha ao atualizar views materializadas: " + e.getMessage()));
+                    }
                 }
-            }
 
-            boolean possuiErros = !listaErro.isEmpty();
-            response.put("sucesso", !possuiErros);
-            response.put("tabelas_afetadas", detalhes);
-            response.put("errors", listaErro);
-
-            ativarConstraints(conexaoLocal);
-
-            if (!possuiErros) {
-                try {
-                    atualizarViewsMaterializadas(conexaoLocal, esquema);
-                } catch (SQLException e) {
-                    logPublisher.enviarLog(TerminalLog.warn(
-                            "Falha ao atualizar views materializadas: " + e.getMessage()));
+                if (possuiErros) {
+                    sincronizacaoSchemaService.finalizarErro(database,
+                            esquema,
+                            usuario,
+                            "Sincronização com erros: " + listaErro.get(0), TipoOperacao.DADOS);
+                } else {
+                    sincronizacaoSchemaService.finalizarSucesso(database,
+                            esquema, usuario,
+                            "Sincronização concluída. Total de tabelas processadas: " + detalhes.size(),
+                            TipoOperacao.DADOS);
                 }
-            }
-
-            if (possuiErros) {
-                sincronizacaoSchemaService.finalizarErro(database,
-                        esquema,
-                        usuario,
-                        "Sincronização com erros: " + listaErro.get(0), TipoOperacao.DADOS);
-            } else {
-                sincronizacaoSchemaService.finalizarSucesso(database,
-                        esquema, usuario,
-                        "Sincronização concluída. Total de tabelas processadas: " + detalhes.size(),
-                        TipoOperacao.DADOS);
+            } finally {
+                if (constraintsDesativadas) {
+                    try {
+                        ativarConstraints(conexaoLocal);
+                    } catch (SQLException e) {
+                        logPublisher.enviarLog(TerminalLog.warn(
+                                "Falha ao reativar constraints: " + e.getMessage()));
+                    }
+                }
             }
 
         } catch (Exception e) {
@@ -288,8 +295,10 @@ public class DadosService {
                 logPublisher.enviarLog(
                         TerminalLog.info("Gerando carga inicial"));
 
+                @SuppressWarnings("unchecked")
+                List<String> pkColunasNovas = (List<String>) parametros.get("pkColumns");
                 List<String> query = criarInsertsDadosService.cargaInicialCompleta(conexaoCloud, conexaoLocal,
-                        itemTabela);
+                        itemTabela, pkColunasNovas);
 
                 if (!query.isEmpty()) {
                     infoDetalhe.setTabela(itemTabela);
