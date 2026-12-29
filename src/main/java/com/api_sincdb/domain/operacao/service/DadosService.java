@@ -542,7 +542,7 @@ public class DadosService {
             }
         }
 
-        return ordenadas;
+        return new ArrayList<>(new LinkedHashSet<>(ordenadas));
     }
 
     public Map<String, Object> carregarOrdemTabela(Connection conexaoCloud, Connection conexaoLocal,

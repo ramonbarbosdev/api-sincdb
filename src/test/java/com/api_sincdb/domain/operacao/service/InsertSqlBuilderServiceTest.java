@@ -33,6 +33,24 @@ class InsertSqlBuilderServiceTest {
     }
 
     @Test
+    void clausulaOnConflict_geraUpsertExcetoPk() throws SQLException {
+        ResultSetMetaData meta = mock(ResultSetMetaData.class);
+        when(meta.getColumnName(1)).thenReturn("id_tipocontabanco");
+        when(meta.getColumnName(2)).thenReturn("nm_tipocontabanco");
+        when(meta.getColumnName(3)).thenReturn("cd_tipocontabanco");
+
+        String sql = InsertSqlBuilderService.clausulaOnConflict(
+                List.of("id_tipocontabanco"),
+                Set.of("id_tipocontabanco", "nm_tipocontabanco", "cd_tipocontabanco"),
+                meta,
+                List.of(1, 2, 3));
+
+        assertEquals(
+                " ON CONFLICT (id_tipocontabanco) DO UPDATE SET nm_tipocontabanco = EXCLUDED.nm_tipocontabanco, cd_tipocontabanco = EXCLUDED.cd_tipocontabanco",
+                sql);
+    }
+
+    @Test
     void construirUpdateSQL_preencheColunaNulaMantendoPk() throws SQLException {
         ResultSet rs = mock(ResultSet.class);
         ResultSetMetaData meta = mock(ResultSetMetaData.class);

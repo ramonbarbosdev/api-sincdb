@@ -19,6 +19,14 @@ public class InsertSqlBuilderService {
     }
 
     public String construirInsertSQL(String tabela, ResultSet rs, Set<String> colunasExcluir) throws SQLException {
+        return construirInsertSQL(tabela, rs, colunasExcluir, List.of());
+    }
+
+    public String construirInsertSQL(
+            String tabela,
+            ResultSet rs,
+            Set<String> colunasExcluir,
+            List<String> pkColumns) throws SQLException {
         ResultSetMetaData meta = rs.getMetaData();
         List<Integer> indices = indicesColunasInclusas(meta, colunasExcluir);
         if (indices.isEmpty()) {
@@ -26,10 +34,14 @@ public class InsertSqlBuilderService {
         }
 
         boolean temIdentity = false;
+        Set<String> nomesInclusos = new HashSet<>();
         for (int index : indices) {
             if (meta.isAutoIncrement(index)) {
                 temIdentity = true;
-                break;
+            }
+            String nome = meta.getColumnName(index);
+            if (nome != null) {
+                nomesInclusos.add(nome.trim().toLowerCase(Locale.ROOT));
             }
         }
 
@@ -60,7 +72,65 @@ public class InsertSqlBuilderService {
             }
         }
 
-        sql.append(");");
+        sql.append(")");
+        sql.append(clausulaOnConflict(pkColumns, nomesInclusos, meta, indices));
+        sql.append(";");
+        return sql.toString();
+    }
+
+    static String clausulaOnConflict(
+            List<String> pkColumns,
+            Set<String> nomesInclusos,
+            ResultSetMetaData meta,
+            List<Integer> indicesSet) throws SQLException {
+        if (pkColumns == null || pkColumns.isEmpty() || nomesInclusos == null) {
+            return "";
+        }
+
+        List<String> pks = new ArrayList<>();
+        Set<String> pkLower = new HashSet<>();
+        for (String coluna : pkColumns) {
+            if (coluna == null || coluna.isBlank()) {
+                continue;
+            }
+            String lower = coluna.trim().toLowerCase(Locale.ROOT);
+            if (!nomesInclusos.contains(lower)) {
+                return "";
+            }
+            pks.add(coluna.trim());
+            pkLower.add(lower);
+        }
+        if (pks.isEmpty()) {
+            return "";
+        }
+
+        List<String> atualizaveis = new ArrayList<>();
+        for (int index : indicesSet) {
+            String nome = meta.getColumnName(index);
+            if (nome == null) {
+                continue;
+            }
+            if (!pkLower.contains(nome.trim().toLowerCase(Locale.ROOT))) {
+                atualizaveis.add(nome);
+            }
+        }
+
+        StringBuilder sql = new StringBuilder(" ON CONFLICT (")
+                .append(String.join(", ", pks))
+                .append(") ");
+        if (atualizaveis.isEmpty()) {
+            sql.append("DO NOTHING");
+            return sql.toString();
+        }
+
+        sql.append("DO UPDATE SET ");
+        for (int i = 0; i < atualizaveis.size(); i++) {
+            if (i > 0) {
+                sql.append(", ");
+            }
+            String coluna = atualizaveis.get(i);
+            sql.append(coluna).append(" = EXCLUDED.").append(coluna);
+        }
         return sql.toString();
     }
 

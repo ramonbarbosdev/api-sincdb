@@ -58,7 +58,9 @@ public class OperacaoBancoService {
                     "Criação de Tabelas",
                     "Alterações",
                     "Preenchimento de Colunas",
-                    "Chaves Estrangeiras" ->
+                    "Chaves Estrangeiras",
+                    "Criacao",
+                    "Atualizacao" ->
                 true;
             default -> false;
         };

@@ -94,7 +94,8 @@ public class AtualizarDadosService {
             try (Statement stmt = conexaoCloud.createStatement();
                     ResultSet rs = stmt.executeQuery(sql)) {
                 while (rs.next()) {
-                    inserts.add(insertSqlBuilderService.construirInsertSQL(tabela, rs, colunasGeradas));
+                    inserts.add(insertSqlBuilderService.construirInsertSQL(
+                            tabela, rs, colunasGeradas, pkColumns));
                 }
             }
         }

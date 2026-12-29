@@ -6,9 +6,11 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 
 import java.util.ArrayList;
-
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+
+import com.api_sincdb.util.ChavePrimariaSync;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -41,6 +43,7 @@ public class CriarInsertsDadosService {
             throws SQLException {
 
         List<String> sqlCache = new ArrayList<>();
+        Set<String> pksVistos = new HashSet<>();
         String schema = utilsSync.extrairSchema(tabela);
         String nomeTabela = utilsSync.extrairTabela(tabela);
         Set<String> colunasGeradas = MetadadosColunaPostgres.carregarNomesColunasGeradas(
@@ -65,11 +68,15 @@ public class CriarInsertsDadosService {
                     if (rs.isBeforeFirst()) {
 
                         while (rs.next()) {
+                            if (pkJaProcessada(rs, pkColumns, pksVistos)) {
+                                continue;
+                            }
 
                             String sql;
 
                             try {
-                                sql = insertSqlBuilderService.construirInsertSQL(tabela, rs, colunasGeradas);
+                                sql = insertSqlBuilderService.construirInsertSQL(
+                                        tabela, rs, colunasGeradas, pkColumns);
                             } catch (Exception ex) {
                                 logPublisher.enviarLog("Erro ao construir SQL para tabela " + tabela + ": " + ex);
                                 throw new SQLException("Falha ao gerar INSERT da tabela " + tabela, ex);
@@ -99,6 +106,18 @@ public class CriarInsertsDadosService {
         }
 
         return sqlCache;
+    }
+
+    private static boolean pkJaProcessada(ResultSet rs, List<String> pkColumns, Set<String> pksVistos)
+            throws SQLException {
+        if (pkColumns == null || pkColumns.isEmpty()) {
+            return false;
+        }
+        List<Object> valores = new ArrayList<>(pkColumns.size());
+        for (String coluna : pkColumns) {
+            valores.add(rs.getObject(coluna));
+        }
+        return !pksVistos.add(ChavePrimariaSync.chave(valores));
     }
 
     private void handleBatchUpdateException(BatchUpdateException e, String tabela) {
